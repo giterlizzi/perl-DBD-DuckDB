@@ -5,6 +5,7 @@ use warnings;
 
 use DBD::DuckDB::FFI       qw(:all);
 use DBD::DuckDB::Constants qw(:all);
+use FFI::Platypus::Buffer qw(scalar_to_buffer);
 
 my %DUCKDB_APPEND_VALUE = (
     DUCKDB_TYPE_BIGINT()    => \&duckdb_append_int64,
@@ -61,16 +62,30 @@ sub append {
     return $self->{dbh}->set_err(1, 'appender flushed') if $self->{closed};
 
     unless (defined $value) {
-        return duckdb_append_null($self->{appender});
+        return $self->_check_append(duckdb_append_null($self->{appender}));
     }
 
     if ($type == DUCKDB_TYPE_BLOB) {
-        return duckdb_append_blob($value, length($value));
+        utf8::downgrade($value, 1);
+        my ($pointer, $size) = scalar_to_buffer($value);
+        return $self->_check_append(duckdb_append_blob($self->{appender}, $pointer, $size));
     }
 
     if (defined $DUCKDB_APPEND_VALUE{$type}) {
-        return $DUCKDB_APPEND_VALUE{$type}->($self->{appender}, $value);
+        return $self->_check_append($DUCKDB_APPEND_VALUE{$type}->($self->{appender}, $value));
     }
+
+}
+
+sub _check_append {
+
+    my ($self, $rc) = @_;
+
+    if ($rc) {
+        return $self->{dbh}->set_err(1, $self->error // 'duckdb_append failed');
+    }
+
+    return 1;
 
 }
 
@@ -95,7 +110,7 @@ sub append_row {
     for my $col (@$cols) {
         my $value = $data{$col};
         my $type  = _guess_type($value);
-        $self->append($value, $type);
+        $self->append($value, $type) or return;
     }
 
     $self->end_row;
@@ -214,6 +229,9 @@ much faster than using prepared statements or individual INSERT INTO statements.
     $appender->append($value, $type);
 
 Append a single column.
+
+Returns true on success. A value refused by DuckDB sets the error on the
+database handle and returns C<undef>.
 
 =head3 B<end_row>
 

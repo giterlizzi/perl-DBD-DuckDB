@@ -916,6 +916,17 @@ package    # hide from PAUSE
             }
         }
 
+        # DML with RETURNING answers with a result set, one row per changed row
+        my $statement_type = duckdb_result_statement_type($res);
+
+        if (   $res_type == DUCKDB_RESULT_TYPE_CHANGED_ROWS
+            || $statement_type == DUCKDB_STATEMENT_TYPE_INSERT
+            || $statement_type == DUCKDB_STATEMENT_TYPE_UPDATE
+            || $statement_type == DUCKDB_STATEMENT_TYPE_DELETE)
+        {
+            return $sth->{duckdb_rows} || '0E0';
+        }
+
         return '0E0';
 
     }
